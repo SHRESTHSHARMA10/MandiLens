@@ -20,6 +20,7 @@ def test_catalog_and_status():
         x["district_key"] == "alappuzha" for x in get("districts", state="Kerala")
     )
     assert get("varieties", crop="Tomato", limit=1)["items"]
+    assert get("data-status")["updated_at"]
     assert len(get("data-status")["sources"]) == 2
 
 
@@ -56,7 +57,7 @@ def test_median_equal_weight_and_pagination():
     args = dict(crop="Tomato", date="2026-12-26")
     pages = [get("mandis/latest", **args, offset=n, limit=200) for n in (0, 200, 400)]
     rows = [i for p in pages for i in p["items"]]
-    assert len(rows) == len(set(r["market_id"] for r in rows)) == 418
+    assert len(rows) == len(set(r["market_id"] for r in rows)) == 458
     quotes = [statistics.median(r["modal"] for r in m["reports"]) for m in rows]
     assert pages[0]["median"] == statistics.median(quotes) == 1800
     assert pages[0]["pooled"] == ["variety", "grade"]
@@ -112,9 +113,9 @@ def test_national_comparison_matches_history():
         "compare", crop="Tomato", date="2026-12-26", left="india", right="Kerala"
     )
     national, state = comparison["items"]
-    assert national["median"] == 1800 and national["market_count"] == 418
+    assert national["median"] == 1800 and national["market_count"] == 458
     assert national["change_pct"] == 0
-    assert state["median"] == 3450
+    assert state["median"] == 3400
     assert (
         client.get(
             "/api/v1/compare?crop=Rice&left=india&left_district=Delhi&right=kerala"

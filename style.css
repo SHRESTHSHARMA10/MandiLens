@@ -688,3 +688,4 @@ header nav button[aria-pressed="true"]:hover:not(:disabled) {
     max-width: 23%;
   }
 }
+.updated {display:block; font-size: 11px; color: var(--hint); margin-bottom: 4px;}

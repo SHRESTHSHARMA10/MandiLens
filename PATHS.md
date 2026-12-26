@@ -4,15 +4,13 @@ Work here on main. Prices now come from FastAPI through the /api proxy. Only pub
 
 ## Start the connected app
 
-For the existing database, run docker compose up -d --wait db, then start each process from this project root in its own terminal.
+With Docker Desktop running and the existing database, run this from the project root.
 
 ```sh
-.venv/bin/uvicorn backend.api:app --host 127.0.0.1 --port 8192
+npm start
 ```
 
-```sh
-npm run dev -- --host 127.0.0.1 --strictPort
-```
+This starts PostgreSQL, the archive worker, FastAPI and Vite. Ctrl+C stops the API and frontend launched by this command. The two Docker services stay up. Use `docker compose stop` to pause both or `docker compose stop sync` to pause just imports.
 
 Open http://127.0.0.1:5191/ or http://127.0.0.1:8192/docs. For a new setup run npm ci, follow backend/README.md and provide local boundary files first. Use npm run build and npx vite preview for a local production preview. Any future hosting must route /api to FastAPI.
 
@@ -22,7 +20,19 @@ Run node integration.mjs with both services up. The test uses Chrome (override C
 
 The installed ~/Library/LaunchAgents/local.mandilens.archive.plist runs ~/mandilens-archive/daily.sh at 22:45 local time. It calls archive.py beside it. Check daily.stdout, daily.stderr and snapshots/ there. Keep DATA_GOV_IN_API_KEY in the login environment. After a new login restore it from a configured terminal with
 `launchctl setenv DATA_GOV_IN_API_KEY "$DATA_GOV_IN_API_KEY"`.
-The manual LaunchAgent test created 20261226T181509185957.json.gz. Scheduled execution across login and sleep remains unverified.
+The manual LaunchAgent test created 20261226T181509185957.json.gz. The scheduled 26 December 2026 capture succeeded at 22:45. Capture across logout or sleep remains unverified.
+
+## Automatic imports
+
+The Compose sync worker checks at each minute boundary while Docker is running. Its Python modules and reviewed aliases are built into the image. Only ~/mandilens-archive/research and ~/mandilens-archive/snapshots are mounted, both read-only. The existing downloader still runs outside Documents. The importer uses the same Compose database credential as PostgreSQL and needs no government key. It does not read Documents at runtime.
+
+Each check compares immutable filenames against all completed capture manifests, including files older than the latest snapshot. A missing previously imported file blocks publication. When new files exist, the full historical reconciliation runs once for the batch so that conflicts and alias evidence are reviewed consistently. Failed batches retry in 15 minutes. This trades CPU and audit storage for consistency. There is no API backfill for days never captured. Use `docker compose logs --tail=30 sync` to check successful imports and errors. Use `docker compose exec -T sync python -m backend.importer --only-new` to check immediately. Run npm start after changing importer code.
+
+## Dates and playback
+
+The default is the latest reporting day across all canonical prices. An in-range day in the shared URL overrides it. Missing reports stay empty. Changing filters keeps the date. Last updated shows the finish time in India of the last successful import with price writes. The UI checks status every five minutes while visible and refreshes the data without moving a selected date.
+
+Run `node playback.mjs` for two 14-day loops on the national rankings view. The initial day loads with the page. Each uncached date needs a map and rankings request, or a map and mandi page on the market tab. History covers the whole window. Cached results stay fresh for 60 seconds. Long loops, errors and changed filters can increase traffic.
 
 ## Probe retirement
 

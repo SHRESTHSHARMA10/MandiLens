@@ -51,6 +51,7 @@ export function useApi<T>(path: string, params: Params = {}, enabled = true) {
   return useQuery({
     queryKey: [path, params],
     enabled,
+    refetchInterval: path === "data-status" ? 300000 : false,
     queryFn: ({ signal }) => request<T>(path, params, signal),
   });
 }

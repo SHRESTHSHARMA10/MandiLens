@@ -1,12 +1,8 @@
 import React, { useState as state, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { useReducedMotion } from "motion/react";
-import { Map as Atlas } from "maplibre-gl";
+import type { Map as Atlas } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
-import * as ec from "echarts/core";
-import { LineChart } from "echarts/charts";
-import { GridComponent, TooltipComponent } from "echarts/components";
-import { CanvasRenderer } from "echarts/renderers";
 import {
   Plus,
   Minus,
@@ -23,7 +19,7 @@ import {
   LocateFixed,
 } from "lucide-react";
 import "./style.css";
-ec.use([LineChart, GridComponent, TooltipComponent, CanvasRenderer]);
+const Trend = React.lazy(() => import("./Trend"));
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import {
   client,
@@ -52,10 +48,34 @@ type Catalog = {
   districts: Geo;
   crops: string[];
   calendar: string[];
+  updated: string | null;
+  Atlas: typeof Atlas;
   statesInDb: Set<string>;
 };
 function Startup() {
-  const status = useApi<{ first: string; last: string }>("data-status");
+  const status = useApi<{
+    first: string;
+    last: string;
+    updated_at: string | null;
+  }>("data-status");
+  const revision = useRef<string | null>(null);
+  useEffect(() => {
+    const latest = status.data?.updated_at;
+    if (!latest) return;
+    if (revision.current && latest !== revision.current)
+      void client.invalidateQueries({
+        predicate: (query) =>
+          !["geometry", "data-status", "atlas"].includes(
+            String(query.queryKey[0]),
+          ),
+      });
+    revision.current = latest;
+  }, [status.data?.updated_at]);
+  const atlas = useQuery({
+    queryKey: ["atlas"],
+    staleTime: Infinity,
+    queryFn: () => import("maplibre-gl"),
+  });
   const crops = useApi<Items<{ crop: string }>>("crops");
   const states = useApi<{ state_key: string }[]>("states");
   const geo = useQuery({
@@ -70,8 +90,8 @@ function Startup() {
         }),
       ),
   });
-  if (!status.data || !crops.data || !states.data || !geo.data) {
-    const failed = [status, crops, states, geo].some((x) => x.isError);
+  if (!atlas.data || !status.data || !crops.data || !states.data || !geo.data) {
+    const failed = [status, crops, states, geo, atlas].some((x) => x.isError);
     return (
       <main className="start">
         <h1>MandiLens</h1>
@@ -91,6 +111,8 @@ function Startup() {
   const data = crops.data.items.map((x) => x.crop);
   return (
     <App
+      Atlas={atlas.data.Map}
+      updated={status.data.updated_at}
       india={geo.data[0]}
       districts={geo.data[1]}
       crops={["Tomato", "Onion", "Wheat", "Rice"].filter((x) =>
@@ -109,7 +131,15 @@ const fmt = (v: number | null) =>
     : "₹" + v.toLocaleString("en-IN", { maximumFractionDigits: 2 });
 const shade = (v: number | null) =>
   !v ? grey : colors[[1000, 1500, 2000, 2500].filter((n) => v >= n).length];
-function App({ india, districts, crops, calendar, statesInDb }: Catalog) {
+function App({
+  Atlas,
+  updated,
+  india,
+  districts,
+  crops,
+  calendar,
+  statesInDb,
+}: Catalog) {
   const all = districts.features;
   const features = new Map([...india.features, ...all].map((f) => [f.id, f]));
   const name = (i: number) => features.get(i)?.properties.name || "India";
@@ -187,7 +217,6 @@ function App({ india, districts, crops, calendar, statesInDb }: Catalog) {
     );
   const reduced = useReducedMotion(),
     map = useRef<Atlas | null>(null),
-    chart = useRef<HTMLDivElement>(null),
     modal = useRef<HTMLDialogElement>(null),
     list = useRef<HTMLDivElement>(null);
   const subs = children(area),
@@ -535,50 +564,6 @@ function App({ india, districts, crops, calendar, statesInDb }: Catalog) {
     mapData.data,
     historyData.data,
   ]);
-  useEffect(() => {
-    const el = chart.current!,
-      c = ec.init(el),
-      color = "#156649";
-    c.setOption({
-      animation: false,
-      grid: { left: 6, right: 6, top: 10, bottom: 8 },
-      tooltip: {
-        trigger: "axis",
-        valueFormatter: (v: number | null) => fmt(v) + " / quintal",
-      },
-      xAxis: {
-        type: "category",
-        data: days.map(shortDate),
-        show: false,
-        boundaryGap: false,
-      },
-      yAxis: { type: "value", show: false, scale: true },
-      series: [
-        {
-          type: "line",
-          data: series.map((d: any, j: number) => ({
-            value: d.median ?? null,
-            symbolSize: j === day ? 10 : 0,
-          })),
-          symbol: "circle",
-          lineStyle: { width: 2, color },
-          itemStyle: { color: "#d49718", borderColor: "#fff", borderWidth: 2 },
-          areaStyle: {
-            color: new ec.graphic.LinearGradient(0, 0, 0, 1, [
-              { offset: 0, color: color + "45" },
-              { offset: 1, color: color + "00" },
-            ]),
-          },
-        },
-      ],
-    });
-    const ro = new ResizeObserver(() => c.resize());
-    ro.observe(el);
-    return () => {
-      ro.disconnect();
-      c.dispose();
-    };
-  }, [crop, day, selected, historyData.data]);
   function locate() {
     const fail = () =>
       say("Location unavailable or ambiguous. Choose a district below.");
@@ -818,6 +803,24 @@ function App({ india, districts, crops, calendar, statesInDb }: Catalog) {
               ))}
             </select>
             <h2>{crop}</h2>
+            {updated && (
+              <time
+                className="updated"
+                dateTime={updated}
+                title="Latest successful import that changed prices"
+              >
+                Last updated{" "}
+                {new Date(updated).toLocaleString("en-GB", {
+                  timeZone: "Asia/Kolkata",
+                  day: "numeric",
+                  month: "short",
+                  year: "numeric",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}{" "}
+                IST
+              </time>
+            )}
             <div className="price">
               {fmt(price(selected))} <span>/ quintal</span>
             </div>
@@ -867,14 +870,9 @@ function App({ india, districts, crops, calendar, statesInDb }: Catalog) {
                 </button>
               </p>
             )}
-            <div
-              ref={chart}
-              className="trend"
-              role="img"
-              aria-label={series
-                .map((t: any, i: number) => date(i) + " " + fmt(t.median))
-                .join(", ")}
-            />
+            <React.Suspense fallback={<div className="trend" />}>
+              <Trend days={days} day={day} series={series} fmt={fmt} />
+            </React.Suspense>
             <small className="flex justify-between">
               <span>{date(0)}</span>
               <span>{date(days.length - 1)}</span>

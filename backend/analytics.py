@@ -337,6 +337,10 @@ def status(db=Depends(session)):
     return dict(
         unit="INR/quintal",
         **bounds(db),
+        updated_at=db.execute(
+            """select max(finished) as updated from ingestion_run
+               where status='complete' and (details->>'writes')::bigint > 0"""
+        ).fetchone()["updated"],
         last_import=db.execute(
             "select id,finished,details from ingestion_run where status='complete' order by id desc limit 1"
         ).fetchone(),
