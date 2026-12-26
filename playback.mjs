@@ -7,7 +7,9 @@ const browser = await chromium.launch({
   args: ["--enable-unsafe-swiftshader"],
 });
 try {
-  const page = await browser.newPage();
+  const page = await browser.newPage({
+    viewport: { width: 1360, height: 850 },
+  });
   const counts = {};
   page.on("request", (r) => {
     const path = new URL(r.url()).pathname;
@@ -18,7 +20,15 @@ try {
   });
   await page.goto(process.env.MANDILENS_URL || "http://127.0.0.1:5191/");
   await page.locator(".list button").first().waitFor();
-  await page.waitForLoadState("networkidle");
+  await page.locator(".trend canvas").first().waitFor();
+  await page.locator(".maplibregl-canvas").waitFor();
+  for (let i = 0; i < 30; i++) {
+    await page.mouse.move(456 + (i % 2), 426);
+    if (i > 6 && (await page.locator("#tip").isVisible())) break;
+    await page.waitForTimeout(200);
+  }
+  await page.locator("#tip").waitFor({ timeout: 1000 });
+  console.log(await page.locator("#tip").innerText());
   console.log("Startup", counts);
   for (const key in counts) delete counts[key];
   const date = page.getByLabel("Jump to date");

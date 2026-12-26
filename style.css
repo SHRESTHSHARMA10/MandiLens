@@ -86,7 +86,6 @@ section {
   inset: 0 0 80px;
 }
 #tip {
-  display: none;
   position: absolute;
   background: #102f29;
   color: white;

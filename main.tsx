@@ -1,3 +1,4 @@
+import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import React, { useState as state, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { useReducedMotion } from "motion/react";
@@ -74,7 +75,11 @@ function Startup() {
   const atlas = useQuery({
     queryKey: ["atlas"],
     staleTime: Infinity,
-    queryFn: () => import("maplibre-gl"),
+    queryFn: async () => {
+      const atlas = await import("maplibre-gl");
+      atlas.setWorkerUrl(workerUrl);
+      return atlas;
+    },
   });
   const crops = useApi<Items<{ crop: string }>>("crops");
   const states = useApi<{ state_key: string }[]>("states");
