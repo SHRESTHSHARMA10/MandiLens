@@ -1,0 +1,11 @@
+import {chromium} from 'playwright-core'
+const b=await chromium.launch({executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',args:['--enable-unsafe-swiftshader']})
+const p=await b.newPage({viewport:{width:1360,height:850}})
+p.on('pageerror',e=>console.log(e.message));p.on('console',m=>{if(m.type()==='error')console.log(m.text().slice(0,140))})
+await p.goto('http://127.0.0.1:5191/')
+await p.waitForSelector('.maplibregl-canvas')
+await p.getByText('Onion',{exact:true}).first().click()
+await p.getByLabel('Play').click();await p.waitForTimeout(1600);await p.getByLabel('Pause').click()
+await p.locator('.list button').first().click()
+await p.waitForTimeout(2000);console.log(p.url(),await p.locator('.list').innerText())
+await b.close()

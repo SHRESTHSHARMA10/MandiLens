@@ -1,0 +1,16 @@
+gujarat ahmedabad=ahmadabad banaskanth=banaskantha junagarh=junagadh mehsana=mahesana vadodarabaroda=vadodara
+madhyapradesh badwani=barwani khandwa=eastnimar khargone=westnimar niwadi=nivari shehdol=shahdol umariya=umaria
+uttarpradesh badaun=budaun bulandshahar=bulandshahr jalaunorai=jalaun
+rajasthan jalore=jalor
+kerala kasargod=kasaragod kozhikodecalicut=kozhikode palakad=palakkad thirssur=trissur
+uttarakhand dehradoon=dehradun nanital=nainital
+andhrapradesh chittor=chittoor
+odisha bargarh=baragarh bolangir=bolangirbalangir boudh=baudhbauda mayurbhanja=mayurbhanj sundergarh=sundargarh
+chhattisgarh koriya=korea
+telangana mahbubnagar=mahabubnagar
+maharashtra ahilyanagar=ahamadnagar amarawati=amaravati chattrapatisambhajinagar=aurangabad dharashiv=usmanabad raigad=raygad
+westbengal darjeeling=darjiling hooghly=hugli medinipure=purbamedinipur north24parganas=northtwentyfourparganas paschimbardhaman=paschimbarddhaman sounth24parganas=southtwentyfourparganas
+haryana gurgaon=gurugram hissar=hisar jhajar=jhajjar mahendragarhnarnaul=mahendragarh
+punjab ferozpur=firozpur roparrupnagar=rupnagar
+bihar eastchamparanmotihari=purbichamparan munghair=munger
+tamilnadu chengalpet=chengalpattu kallakurichi=kallakkurichi kancheepuram=kanchipuram kannyiakumari=kanyakumari ranipet=ranippettai sivagangai=sivaganga thenilgiris=nilgiris theni=teni thenkasi=tenkasi thiruchirappalli=tiruchirapalli thirupathur=tiruppattur thiruppur=tiruppur thiruvallur=tiruvallur thiruvannamalai=tiruvannamalai thoothukudi=tuticorin tiruvarur=thiruvarur
