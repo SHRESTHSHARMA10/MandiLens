@@ -43,9 +43,11 @@ def test_conflict_and_validation():
 
 def test_repeat_full_import():
     with connect() as db:
+        before = db.execute("select count(*) from canonical_price").fetchone()[0]
         initial = db.execute("select count(*) from price").fetchone()[0]
         assert initial > 0
         stats = run_import()
+        assert stats["canonical"] == before
         assert stats["writes"] == 0 and stats["unique"] == initial
         assert db.execute("select count(*) from price").fetchone()[0] == initial
         assert (
@@ -71,3 +73,28 @@ def test_repeat_full_import():
                 received + len(snapshots.get((crop, day), []))
                 == accepted + rejected + duplicates
             )
+
+
+def test_recovered_and_aliases():
+    from .identity import fingerprint
+
+    with connect() as db:
+        assert (
+            db.execute(
+                "select count(*) from price where quality='modal_only' and (low is null or high is null)"
+            ).fetchone()[0]
+            > 0
+        )
+        for a, b, s, d, t, e, days in db.execute(
+            """select x.name,y.name,x.state_key,x.district_key,y.state_key,y.district_key,r.shared_days
+          from market_alias m join market x on x.id=m.alias_id join market y on y.id=m.canonical_id
+          join alias_review r on r.a=m.canonical_id and r.b=m.alias_id where active"""
+        ):
+            assert fingerprint(a) == fingerprint(b) and (s, d) == (t, e) and days > 0
+        assert not db.execute(
+            """select 1 from canonical_price group by day,market_id,product_id,unit having count(*)>1"""
+        ).fetchone()
+        assert (
+            db.execute("select count(*) from canonical_price").fetchone()[0]
+            < db.execute("select count(*) from price").fetchone()[0]
+        )

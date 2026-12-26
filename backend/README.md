@@ -38,3 +38,11 @@ ORDER BY day,crop;
 ```
 
 Expected and received refer to historical input. Snapshot totals and scoped rows are in capture. Rejections and duplicates include both feeds. The test reconciles accepted + rejected + duplicate counts with both inputs by day and crop.
+
+## Quality policy from migration 002
+
+This replaces the conflict and identity policy above. Keep the raw source archives read-only. Conflicting reports within the winning response can yield one price only if all competitors are valid and agree on the modal price. Null out each disputed endpoint separately. A generated modal_only flag signals an incomplete range. Check latest-run quarantine separately from collapsed repeated or agreed reports in the duplicates counter.
+
+price is the source-identity ledger. original_name retains original market spellings. Canonical reporting uses canonical_price, a materialized view recomputed in the import transaction. Automatic approval requires a matching normalized state and district, punctuation/spacing/case or reordered standalone APMC only, and comparable price evidence on every shared day. APMC insertion/deletion is held for review. Compare exact (min,modal,max) per common crop, variety and grade. A missing product is not a disagreement if another comparable product exists that day. Fuzzy similarity only populates alias_review. Keep RM, numbered branches and Uzhavar Sandhai. No implied transitive approvals.
+
+For a reviewed reversal, in one transaction take the import lock with SELECT pg_advisory_xact_lock(87321), set market_alias.active=false on the chosen alias_id and REFRESH MATERIALIZED VIEW canonical_price before commit. Inactive links stay disabled on import. No original identity is deleted. alias_review describes the automatic screen and market_alias.active controls actual use. Restore a database backup for a full rollback including recovered partial prices.

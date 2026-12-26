@@ -1,4 +1,5 @@
-from collections import Counter
+from collections import Counter, defaultdict
+from .identity import Review
 from decimal import Decimal, InvalidOperation
 from functools import lru_cache
 import re, unicodedata
@@ -43,11 +44,20 @@ def label(r, k):
     return " ".join((r.get(k) or "").casefold().split())
 
 
-def validate(r):
+def identity(r):
     s, d = norm(r.get("State") or ""), norm(r.get("District") or "")
     market = label(r, "Market")
     if not s or not d or not market:
         raise ValueError("missing market geography")
+    return (s, ALIASES.get((s, d), d), market), (
+        r["Commodity"],
+        label(r, "Variety"),
+        label(r, "Grade"),
+    )
+
+
+def validate(r):
+    market, product = identity(r)
     try:
         values = tuple(
             Decimal(str(r.get(k))) for k in ("Min_Price", "Modal_Price", "Max_Price")
@@ -58,47 +68,59 @@ def validate(r):
         raise ValueError("nonpositive or nonfinite price")
     if not values[0] <= values[1] <= values[2]:
         raise ValueError("invalid min/modal/max order")
-    return (
-        (s, ALIASES.get((s, d), d), market),
-        (r["Commodity"], label(r, "Variety"), label(r, "Grade")),
-        values,
-    )
+    return market, product, values
 
 
-def resolve(rows):
-    # Latest valid capture wins. Historical reports take priority over current ones.
-    chosen = {}
+def resolve(rows, review=None, day=None):
+    groups = defaultdict(list)
     bad = []
     duplicates = 0
-    first = {}
-    ambiguous = set()
-    for file, r in reversed(rows):
+    for file, r in rows:
         try:
-            market, product, prices = validate(r)
+            key = identity(r)
         except ValueError as exc:
             bad.append((file, str(exc), r))
             continue
-        key = market, product
-        if key in chosen:
-            if file == chosen[key][1] and (
-                key in ambiguous or chosen[key][0] != prices
-            ):
-                ambiguous.add(key)
-                bad.append((file, "ambiguous same-response prices", r))
-            elif chosen[key][0] == prices:
-                duplicates += 1
-            else:
-                bad.append((file, "superseded observation", r))
+        try:
+            values = validate(r)[2]
+        except ValueError as exc:
+            values = None
+            bad.append((file, str(exc), r))
+        if review:
+            review.observe(day, *key, values, r["Market"])
+        groups[key].append((file, r, values))
+    chosen = {}
+    for key, group in groups.items():
+        good = [t for t in group if t[2] is not None]
+        if not good:
+            continue
+        winner = good[-1][0]
+        same = [t for t in good if t[0] == winner]
+        options = {v for _, _, v in same}
+        if len(options) > 1:
+            if len(good) != len(group) or len({v[1] for _, _, v in good}) != 1:
+                bad.extend((f, "ambiguous same-response prices", r) for f, r, v in good)
+                continue
+            values = tuple(
+                next(iter(col)) if len(col) == 1 else None
+                for col in map(set, zip(*options))
+            )
+            # Preserve the original competing ranges in the immutable source file.
         else:
-            chosen[key] = (prices, file)
-            first[key] = r
-    for key in ambiguous:
-        _, file = chosen.pop(key)
-        bad.append((file, "ambiguous same-response prices", first[key]))
+            values = same[0][2]
+        chosen[key] = values, winner
+        duplicates += len(same) - 1
+        for f, r, v in good:
+            if f != winner:
+                if v == values:
+                    duplicates += 1
+                else:
+                    bad.append((f, "superseded observation", r))
     return chosen, bad, duplicates
 
 
 def load(conn, run):
+    review = Review()
     manifest = []
     current = Current().days(manifest)
     conn.cursor().executemany(
@@ -126,7 +148,7 @@ def load(conn, run):
                 f"count mismatch {key} expected {count} got {len(history)}",
             )
             rows = snapshots + history
-            chosen, bad, dup = resolve(rows)
+            chosen, bad, dup = resolve(rows, review, day)
             checks.append((run, crop, day, count, len(history), len(bad), dup))
             stats.update(
                 history=len(history),
@@ -182,7 +204,7 @@ def load(conn, run):
         cur.execute(f"analyze map_{table}")
     cur.execute("analyze staging")
     cur.execute(
-        """insert into price
+        """insert into price(day,market_id,product_id,unit,low,modal,high,source_id,file_name,run_id)
         select day,m.id,p.id,'INR/quintal',lo,mid,hi,src,file,%s
         from staging s join map_market m on m.idx=s.m join map_product p on p.idx=s.p
         on conflict(day,market_id,product_id,unit) do update
@@ -190,10 +212,16 @@ def load(conn, run):
             file_name=excluded.file_name,run_id=excluded.run_id
         where excluded.source_id>price.source_id or (excluded.source_id=price.source_id
         and excluded.file_name>=price.file_name and
-        (price.low,price.modal,price.high)<>(excluded.low,excluded.modal,excluded.high))""",
+        (price.low,price.modal,price.high) IS DISTINCT FROM (excluded.low,excluded.modal,excluded.high))""",
         (run,),
     )
     stats["writes"] = cur.rowcount
+    changed = review.publish(conn)
+    if changed or stats["writes"]:
+        cur.execute("refresh materialized view canonical_price")
+    stats["canonical"] = cur.execute("select count(*) from canonical_price").fetchone()[
+        0
+    ]
     return dict(stats)
 
 
