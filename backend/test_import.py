@@ -29,7 +29,7 @@ def test_conflict_and_validation():
     with connect() as db:
         records = db.execute(
             """select file_name,record from quarantine where run_id=
-          (select max(id) from ingestion_run where status='complete')
+          (select max(run_id) from quarantine where reason='ambiguous same-response prices')
           and reason='ambiguous same-response prices'"""
         ).fetchall()
         invalid = db.execute(
@@ -48,7 +48,7 @@ def test_repeat_full_import():
         before = db.execute("select count(*) from canonical_price").fetchone()[0]
         initial = db.execute("select count(*) from price").fetchone()[0]
         assert initial > 0
-        stats = run_import()
+        stats = run_import(only_new=False)
         assert stats["canonical"] == before
         assert stats["writes"] == 0 and stats["unique"] == initial
         assert db.execute("select count(*) from price").fetchone()[0] == initial
@@ -110,9 +110,12 @@ def test_late_capture_discovery(tmp_path, monkeypatch):
     from . import importer
 
     with connect() as db:
-        names = [r[0] for r in db.execute(
-            "select distinct file_name from capture order by file_name"
-        )]
+        names = [
+            r[0]
+            for r in db.execute(
+                "select distinct file_name from capture order by file_name"
+            )
+        ]
         monkeypatch.setattr(importer, "ARCHIVE", tmp_path)
         snapshots = tmp_path / "snapshots"
         snapshots.mkdir()
@@ -126,3 +129,46 @@ def test_late_capture_discovery(tmp_path, monkeypatch):
         for name in ("a.json.gz", "0.json.gz"):
             (snapshots / name).touch()
         assert importer.pending(db) == ["0.json.gz", "a.json.gz"]
+
+
+def test_repeat_does_not_append_audit():
+    with connect() as db:
+        sql = """select (select count(*) from ingestion_run),
+        (select count(*) from rejected_record),(select count(*) from rejection)"""
+        before = db.execute(sql).fetchone()
+        for _ in range(2):
+            assert run_import() == {"pending": 0}
+        assert db.execute(sql).fetchone() == before
+
+
+def test_archive_requires_verified_copy(tmp_path):
+    from .retention import process, dump_day
+
+    with connect() as db:
+        # Exercise export and tamper detection against an actual reporting day.
+        day = db.execute("select min(day) from price").fetchone()[0]
+        assert len(dump_day(db, day)) > 1000
+
+        class HistoricalWindow:
+            def execute(self, sql, params=None):
+                if "24 months" in sql:
+                    return db.execute(
+                        "select day,count(*) from price where day=%s group by day",
+                        (day,),
+                    )
+                return db.execute(sql, params)
+
+            def cursor(self):
+                return db.cursor()
+
+        window = HistoricalWindow()
+        assert process(window, tmp_path) == 1
+        file = next(tmp_path.glob("*.gz"))
+        original = file.read_bytes()
+        file.write_bytes(gzip.compress(b""))
+        with pytest.raises(ValueError, match="verification failed"):
+            process(window, tmp_path, True)
+        file.write_bytes(original)
+        assert process(window, tmp_path, True) == 1
+        assert not db.execute("select from price where day=%s", (day,)).fetchone()
+        db.rollback()

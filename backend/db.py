@@ -7,6 +7,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def url():
+    if os.getenv("DATABASE_URL"):
+        from sqlalchemy.engine import make_url
+
+        return make_url(os.environ["DATABASE_URL"]).set(drivername="postgresql+psycopg")
     password = os.getenv("POSTGRES_PASSWORD")
     if not password:
         password = dict(
@@ -20,7 +24,7 @@ def url():
         password=password,
         host=os.getenv("PGHOST", "127.0.0.1"),
         port=int(os.getenv("PGPORT", "55432")),
-        database="mandilens",
+        database=os.getenv("PGDATABASE", "mandilens"),
     )
 
 

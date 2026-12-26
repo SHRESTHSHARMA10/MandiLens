@@ -120,14 +120,72 @@ def resolve(rows, review=None, day=None):
     return chosen, bad, duplicates
 
 
-def load(conn, run):
-    review = Review()
+def inputs(conn, fresh):
     manifest = []
-    current = Current().days(manifest)
+    if fresh is None:
+        rows = Current().days(manifest)
+        affected = None
+    else:
+        rows = Current().days(manifest, set(fresh))
+        affected = {day for crop, day in rows}
+        # Older installations have no date index. Index each old file once.
+        indexed = {
+            r[0] for r in conn.execute("select distinct file_name from capture_day")
+        }
+        prior = {r[0] for r in conn.execute("select distinct file_name from capture")}
+        overlaps = {
+            r[0]
+            for r in conn.execute(
+                "select file_name from capture_day where day=any(%s)", (list(affected),)
+            )
+        }
+        names = set(fresh) | (prior - indexed) | overlaps
+        if names != set(fresh):
+            rows = Current().days([], names)
+    index = {(file, day) for (_, day), group in rows.items() for file, _ in group}
+    conn.cursor().executemany(
+        "insert into capture_day values (%s,%s) on conflict do nothing", sorted(index)
+    )
+    if affected is not None:
+        rows = {k: v for k, v in rows.items() if k[1] in affected}
+    return manifest, rows, affected
+
+
+def save_rejections(cur, rejected):
+    cur.execute(
+        """create temporary table bad(run_id bigint,source_id smallint,
+                file_name text,reason text,record jsonb,occurrence int) on commit drop"""
+    )
+    import json
+
+    occurrences = Counter()
+    with cur.copy("copy bad from stdin") as cp:
+        for row in rejected:
+            key = row[1], row[2], json.dumps(row[4].obj, sort_keys=True)
+            occurrences[key] += 1
+            cp.write_row((*row, occurrences[key]))
+    cur.execute(
+        """insert into rejected_record(source_id,file_name,record,occurrence)
+        select source_id,file_name,record,occurrence from bad
+        on conflict do nothing"""
+    )
+    cur.execute(
+        """insert into rejection
+        select b.run_id,r.id,b.reason from bad b join rejected_record r
+        using(source_id,file_name,record,occurrence)"""
+    )
+    require(cur.rowcount == len(rejected), "lost rejection events")
+
+
+def load(conn, run, fresh=None):
+    review = Review()
+    manifest, current, affected = inputs(conn, fresh)
     conn.cursor().executemany(
         "insert into capture values (%s,%s,%s,%s)", [(run, *r) for r in manifest]
     )
-    expected = expected_counts()
+    historic = affected is None or any(START <= d <= END for d in affected)
+    expected = expected_counts() if historic else {}
+    closed = {r[0] for r in conn.execute("select day from retention_archive")}
     seen = set()
     checks = []
     rejected = []
@@ -140,6 +198,9 @@ def load(conn, run):
     with conn.cursor().copy("copy staging from stdin") as pipe:
 
         def write(crop, day, history, snapshots):
+            if day in closed:
+                require(not snapshots or affected is None, "late data for archived day")
+                return
             key = crop, day
             require(key not in seen, str(key))
             seen.add(key)
@@ -169,8 +230,10 @@ def load(conn, run):
                     (day, mi, pi, *values, 1 if file.endswith(".json.gz") else 2, file)
                 )
 
-        for crop in CROPS:
+        for crop in CROPS if historic else ():
             for day, history in Variety().days(crop):
+                if affected is not None and day not in affected:
+                    continue
                 write(crop, day, history, current.pop((crop, day), []))
         for (crop, day), snap in current.items():
             write(crop, day, [], snap)
@@ -179,13 +242,15 @@ def load(conn, run):
             (crop, START + timedelta(days=i)) in seen
             for crop in CROPS
             for i in range((END - START).days + 1)
+            if (affected is None or START + timedelta(days=i) in affected)
+            and (START + timedelta(days=i)) not in closed
         ),
         "missing crop-day",
     )
     cur = conn.cursor()
     cur.executemany("insert into daily_check values (%s,%s,%s,%s,%s,%s,%s)", checks)
     if rejected:
-        cur.executemany("insert into quarantine values (%s,%s,%s,%s,%s)", rejected)
+        save_rejections(cur, rejected)
     for table, columns, items in [
         ("market", "state_key,district_key,name", markets),
         ("product", "crop,variety,grade", products),
@@ -217,7 +282,17 @@ def load(conn, run):
         (run,),
     )
     stats["writes"] = cur.rowcount
-    changed = review.publish(conn)
+    # An ambiguous later response can invalidate a formerly accepted key.
+    if affected:
+        cur.execute(
+            """delete from price x where x.day=any(%s)
+            and not exists (select from staging s join map_market m on m.idx=s.m
+            join map_product p on p.idx=s.p where (s.day,m.id,p.id) =
+            (x.day,x.market_id,x.product_id))""",
+            (list(affected),),
+        )
+        stats["writes"] += cur.rowcount
+    changed = review.publish(conn) if affected is None else review.check_active(conn)
     if changed or stats["writes"]:
         cur.execute("refresh materialized view concurrently canonical_price")
     stats["canonical"] = cur.execute("select count(*) from canonical_price").fetchone()[
@@ -229,26 +304,34 @@ def load(conn, run):
 def pending(conn):
     # Immutable capture names, including any backfilled out of timestamp order.
     saved = {p.name for p in (ARCHIVE / "snapshots").glob("*.json.gz")}
-    imported = {r[0] for r in conn.execute(
-        """select distinct file_name from capture c join ingestion_run i
+    imported = {
+        r[0]
+        for r in conn.execute(
+            """select distinct file_name from capture c join ingestion_run i
            on i.id=c.run_id where i.status='complete'"""
-    )}
+        )
+    }
     require(saved and imported <= saved, "Missing archived snapshots")
     return sorted(saved - imported)
 
 
-def run_import(only_new=False):
+def run_import(only_new=True):
     with connect() as conn:
         # Serialize discovery and publication, including manual imports.
         conn.execute("select pg_advisory_lock(87321)")
-        if only_new and not pending(conn):
+        files = pending(conn)
+        if only_new and not files:
             return {"pending": 0}
+        incremental = (
+            only_new
+            and conn.execute("select exists(select from capture)").fetchone()[0]
+        )
         run = conn.execute(
             "insert into ingestion_run(status) values ('running') returning id"
         ).fetchone()[0]
         conn.commit()
         try:
-            stats = load(conn, run)
+            stats = load(conn, run, files if incremental else None)
             conn.execute(
                 "update ingestion_run set status='complete',finished=clock_timestamp(),details=%s where id=%s",
                 (Jsonb(stats), run),
@@ -270,5 +353,6 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--only-new", action="store_true")
+    parser.add_argument("--rebuild", action="store_true")
     args = parser.parse_args()
-    print(datetime.now().astimezone().isoformat(), run_import(args.only_new))
+    print(datetime.now().astimezone().isoformat(), run_import(not args.rebuild))

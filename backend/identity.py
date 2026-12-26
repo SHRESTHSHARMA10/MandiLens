@@ -35,6 +35,47 @@ class Review:
             self.invalid.add((market, day))
         self.daily[market][day].add((product, values))
 
+    def check_active(self, db):
+        """Only revoke on partial evidence. New approvals require a full review."""
+        ids = {
+            (s, d, m): i
+            for i, s, d, m in db.execute(
+                "select id,state_key,district_key,name from market"
+            )
+        }
+        names = {i: m for m, i in ids.items()}
+        db.cursor().executemany(
+            "insert into original_name values(%s,%s) on conflict do nothing",
+            [(ids[m], label) for m, label in self.labels if m in ids],
+        )
+        groups = defaultdict(set)
+        for alias, root in db.execute(
+            "select alias_id,canonical_id from market_alias where active"
+        ):
+            groups[root].update((root, alias))
+        changed = False
+        for root, group in groups.items():
+            for i, j in itertools.combinations(sorted(group), 2):
+                a, b = names[i], names[j]
+                x, y = self.daily[a], self.daily[b]
+                if any(
+                    (a, d) in self.invalid
+                    or (b, d) in self.invalid
+                    or not agree(x[d], y[d])
+                    for d in x.keys() & y.keys()
+                ):
+                    db.execute(
+                        "update market_alias set active=false where canonical_id=%s",
+                        (root,),
+                    )
+                    db.execute(
+                        "update alias_review set decision='new conflict' where a=%s and b=%s",
+                        (i, j),
+                    )
+                    changed = True
+                    break
+        return changed
+
     def publish(self, db):
         ids = {
             (s, d, m): i

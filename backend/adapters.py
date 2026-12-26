@@ -4,9 +4,9 @@ from pathlib import Path
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
 from functools import lru_cache
-import csv, gzip, json
+import os, csv, gzip, json
 
-ARCHIVE = Path.home() / "mandilens-archive"
+ARCHIVE = Path(os.getenv("MANDILENS_ARCHIVE", Path.home() / "mandilens-archive"))
 HISTORY = ARCHIVE / "research"
 CROPS = ("Wheat", "Rice", "Tomato", "Onion")
 START, END = date(2025, 12, 26), date(2026, 12, 25)
@@ -80,9 +80,11 @@ class Variety:
 class Current:
     source = 1
 
-    def days(self, manifest):
+    def days(self, manifest, names=None):
         grouped = defaultdict(list)
         for path in sorted((ARCHIVE / "snapshots").glob("*.json.gz")):
+            if names is not None and path.name not in names:
+                continue
             d = read(path)
             require(len(d["records"]) == int(d["total"]) > 0, path.name)
             scoped = 0
@@ -95,4 +97,6 @@ class Current:
                 )
             manifest.append((path.name, len(d["records"]), scoped))
         require(manifest, "Missing daily snapshots")
+        if names is not None:
+            require({row[0] for row in manifest} == names, "Missing overlap capture")
         return grouped
