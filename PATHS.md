@@ -1,6 +1,6 @@
 # MandiLens local paths
 
-Work here on main. Prices now come from FastAPI through the /api proxy. Only public/soi.json and public/dist.json are needed for geometry. The build omits legacy price exports. Boundaries are for local review pending redistribution clearance.
+Work here on main. Prices now come from FastAPI through the /api proxy. Only public/soi.json and public/dist.json are needed for geometry. The build omits legacy price exports. The owner confirmed written permission to include these files in the deployed app. They remain outside Git. See docs/operations.md for the live stack.
 
 ## Start the connected app
 
@@ -12,7 +12,7 @@ npm start
 
 This starts PostgreSQL, the archive worker, FastAPI and Vite. Ctrl+C stops the API and frontend launched by this command. The two Docker services stay up. Use `docker compose stop` to pause both or `docker compose stop sync` to pause just imports.
 
-Open http://127.0.0.1:5191/ or http://127.0.0.1:8192/docs. For a new setup run npm ci, follow backend/README.md and provide local boundary files first. Use npm run build and npx vite preview for a local production preview. Any future hosting must route /api to FastAPI.
+Open http://127.0.0.1:5191/ or http://127.0.0.1:8192/docs. For a new setup run npm ci, follow backend/README.md and provide local boundary files first. Use npm run build and npx vite preview for a local production preview. The Vercel rewrite routes /api to Render in production.
 
 Run node integration.mjs with both services up. The test uses Chrome (override CHROME_PATH) and the December 2026 data. Set MANDILENS_URL for another preview URL. node check.mjs captures desktop and mobile screenshots. node smoke.mjs exercises playback.
 
@@ -26,7 +26,7 @@ The manual LaunchAgent test created 20261226T181509185957.json.gz. The scheduled
 
 The Compose sync worker checks at each minute boundary while Docker is running. Its Python modules and reviewed aliases are built into the image. Only ~/mandilens-archive/research and ~/mandilens-archive/snapshots are mounted, both read-only. The existing downloader still runs outside Documents. The importer uses the same Compose database credential as PostgreSQL and needs no government key. It does not read Documents at runtime.
 
-Each check compares immutable filenames against all completed capture manifests, including files older than the latest snapshot. A missing previously imported file blocks publication. When new files exist, the full historical reconciliation runs once for the batch so that conflicts and alias evidence are reviewed consistently. Failed batches retry in 15 minutes. This trades CPU and audit storage for consistency. There is no API backfill for days never captured. Use `docker compose logs --tail=30 sync` to check successful imports and errors. Use `docker compose exec -T sync python -m backend.importer --only-new` to check immediately. Run npm start after changing importer code.
+Each check compares immutable filenames against all completed capture manifests, including files older than the latest snapshot. A missing previously imported file blocks publication. New files trigger only the affected reporting days, including older files with overlapping dates. The first incremental import indexes existing captures. A historical overlap rechecks the government ledger. Failed batches retry in 15 minutes. Manual full rebuilds require --rebuild and create audit entries. There is no API backfill for days never captured. Use `docker compose logs --tail=30 sync` to check successful imports and errors. Use `docker compose exec -T sync python -m backend.importer --only-new` to check immediately. Run npm start after changing importer code.
 
 ## Dates and playback
 

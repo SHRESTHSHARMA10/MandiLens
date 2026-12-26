@@ -1011,8 +1011,8 @@ function App({
         </aside>
       </div>
       <footer>
-        AGMARKNET · data.gov.in / Survey of India via DataMeet · ramSeraph{" "}
-        <span>Median of mandi modal prices</span>
+        AGMARKNET · data.gov.in / Source: Survey of India, Government of India.
+        via DataMeet · ramSeraph <span>Median of mandi modal prices</span>
       </footer>
       <dialog ref={modal} onCancel={() => open("")}>
         <button className="close" aria-label="Close" onClick={() => open("")}>

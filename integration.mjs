@@ -22,16 +22,23 @@ try {
   const text = (sel, hasText) =>
     p.locator(sel).filter({ hasText }).first().waitFor();
   const button = (name) => p.getByRole("button", { name });
+  const reference = await p.request.get(
+    origin + "/api/v1/mandis/latest?crop=Tomato&date=2026-12-26&limit=1",
+    { timeout: 90000 },
+  );
+  assert(reference.ok());
+  const { market_count: count, median } = await reference.json();
+  assert(count >= 100 && median > 0);
   await p.goto(origin + "/?day=26/12/2026");
-  await text("article", "458 mandis");
+  await text("article", count + " mandis");
   await text("time.updated", /Last updated .*IST/);
-  await text(".price", "₹1,800");
-  await button(/Mandis · 458/).click();
-  await text(".pages", "1–50 of 458");
+  await text(".price", "₹" + median.toLocaleString("en-IN"));
+  await button("Mandis · " + count).click();
+  await text(".pages", "1–50 of " + count);
   await button("Next").click();
-  await text(".pages", "51–100 of 458");
+  await text(".pages", "51–100 of " + count);
   await p.reload();
-  await text(".pages", "51–100 of 458");
+  await text(".pages", "51–100 of " + count);
   await p.getByLabel("History range").selectOption("366");
   await text("article", "26 Dec 2025");
   await p.getByLabel("Variety", { exact: true }).selectOption("deshi");

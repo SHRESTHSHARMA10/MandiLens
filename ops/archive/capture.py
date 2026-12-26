@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import time
 import urllib.parse
 
 folder = Path("snapshots")
@@ -13,7 +14,10 @@ folder.mkdir(exist_ok=True)
 now = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30)))
 stamp = now.strftime("%Y%m%dT%H%M%S%f")
 probe = os.getenv("PROBE") == "true"
-if not probe and list(folder.glob(stamp[:8] + "T*.json.gz")):
+# Early manual captures must not suppress the scheduled evening run.
+if not probe and any(
+    p.name[9:13] >= "2245" for p in folder.glob(stamp[:8] + "T*.json.gz")
+):
     print("Already captured today")
     raise SystemExit
 key = os.environ["DATA_GOV_IN_API_KEY"].strip()
@@ -25,23 +29,30 @@ url = (
         {"api-key": key, "format": "json", "offset": 0, "limit": 50000}
     )
 )
-res = subprocess.run(
-    [
-        "curl",
-        "--fail",
-        "--silent",
-        "--max-time",
-        "120",
-        "--retry",
-        "2",
-        "--config",
-        "-",
-        "--write-out",
-        "%{http_code}",
-    ],
-    input=('url = "' + url + '"\n').encode(),
-    capture_output=True,
-)
+for delay in (0, 10, 30):
+    time.sleep(delay)
+    res = subprocess.run(
+        [
+            "curl",
+            "--http1.1",
+            "--fail",
+            "--silent",
+            "--max-time",
+            "120",
+            "--retry",
+            "2",
+            "--config",
+            "-",
+            "--write-out",
+            "%{http_code}",
+        ],
+        input=('url = "' + url + '"\n').encode(),
+        capture_output=True,
+    )
+    # Discard partial output on interrupted transfers. Never concatenate responses.
+    if res.returncode not in (18, 28, 52, 55, 56):
+        break
+    print("Interrupted transfer", res.returncode)
 raw, code = res.stdout[:-3], res.stdout[-3:]
 if res.returncode or code != b"200" or key.encode() in raw:
     raise SystemExit(f"Capture failed HTTP {code!r}, curl exit {res.returncode}")

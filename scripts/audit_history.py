@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 from subprocess import check_output, run
 import sys
+from urllib.parse import urlsplit, unquote
 
 values = [os.environ["DATA_GOV_IN_API_KEY"].strip().encode()]
 values.extend(
@@ -12,7 +13,12 @@ values.extend(
     for line in Path(".env").read_text().splitlines()
     if line.startswith(("POSTGRES_PASSWORD=", "DATABASE_URL="))
 )
-assert len(values) > 1 and all(values)
+for path in Path("var").glob("ml_*.key"):
+    password = urlsplit(path.read_text().strip()).password
+    if password:
+        values.append(unquote(password).encode())
+if len(values) < 2 or not all(values):
+    raise SystemExit("Local credential inputs missing")
 folder = sys.argv[1] if len(sys.argv) > 1 else "."
 os.chdir(folder)
 run(

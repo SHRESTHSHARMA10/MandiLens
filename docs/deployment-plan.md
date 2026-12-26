@@ -1,3 +1,5 @@
+> Historical proposal. The deployed stack and current procedures are in [operations.md](operations.md).
+
 # MandiLens deployment plan
 
 Local assessment on 27 December 2026 IST. No deployment, remote upload or account configuration. Provider limits are documented allowances. Hosted storage, latency and operating cost remain untested.
