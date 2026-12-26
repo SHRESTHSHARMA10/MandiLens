@@ -23,6 +23,7 @@ await p.waitForTimeout(950);
 console.log(p.url());
 await p.locator(".crumb button").first().click();
 await p.getByText("Compare", { exact: true }).click();
+await p.locator("dialog h3").filter({ hasText: "₹" }).first().waitFor();
 await shot("compare");
 await p.keyboard.press("Escape");
 await p.getByRole("button", { name: "Near me" }).click();

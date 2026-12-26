@@ -622,3 +622,69 @@ header nav button[aria-pressed="true"]:hover:not(:disabled) {
     height: 40px;
   }
 }
+.start {
+  min-height: 100vh;
+  padding: 12%;
+}
+.period {
+  float: right;
+  color: var(--hint);
+  font-size: 12px;
+}
+.product,
+.pages {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.product select {
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: 5px;
+  max-width: 40%;
+  font-size: 12px;
+}
+.product small {
+  color: var(--accent);
+  font-size: 10px;
+}
+.time input[type="date"] {
+  width: 143px;
+  flex: none;
+  font: 13px Inter;
+}
+.row summary {
+  cursor: pointer;
+  text-transform: capitalize;
+}
+.row details {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pages {
+  justify-content: space-between;
+  font-size: 12px;
+}
+.pages button {
+  width: auto;
+  min-height: 38px;
+}
+.pages button:disabled {
+  opacity: 0.4;
+}
+[role="alert"] {
+  color: #923924;
+}
+[role="alert"] button {
+  text-decoration: underline;
+}
+@media (max-width: 480px) {
+  .time input[type="date"] {
+    width: 125px;
+    font-size: 12px;
+  }
+  .period {
+    max-width: 23%;
+  }
+}

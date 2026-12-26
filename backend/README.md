@@ -15,7 +15,7 @@ python3 -m venv .venv
 .venv/bin/uvicorn backend.api:app --host 127.0.0.1 --port 8192
 ```
 
-Only /health/live and /health/ready are application endpoints. No UI integration.
+Health checks are at /health/live and /health/ready. See PATHS.md for the connected UI.
 
 ## Audit and scope
 
@@ -59,7 +59,7 @@ Run the Uvicorn command above, then use /docs. All data routes are read-only GET
 | /map, /rankings | crop, optional date and state. A state selects district results. Rankings accept limit and offset. |
 | /history | crop, start, end, optional state and district |
 | /mandis/latest | crop, optional date, state, district, limit, offset |
-| /compare | crop, left and right state keys, optional left_district, right_district and date |
+| /compare | crop, left and right state keys, or India, optional left_district, right_district and date |
 
 Date format YYYY-MM-DD. History is inclusive up to 366 available days. Other analytics default to the latest dataset date without carrying forward stale quotes. Use exact returned state and district keys. Metadata describes the reporting directory, not every boundary. Missing polygons need a left join on the UI side. Prices are INR per quintal. No live requests to data.gov.in.
 

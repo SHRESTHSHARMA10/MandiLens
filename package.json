@@ -17,6 +17,7 @@
     "@fontsource-variable/inter": "^6.0.0",
     "@fontsource/ibm-plex-mono": "^6.0.0",
     "@tailwindcss/vite": "^4.3.5",
+    "@tanstack/react-query": "^5.108.10",
     "@turf/bbox": "^7.5.1",
     "@turf/boolean-point-in-polygon": "^7.5.1",
     "@types/react": "^19.3.4",

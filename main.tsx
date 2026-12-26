@@ -24,86 +24,310 @@ import {
 } from "lucide-react";
 import "./style.css";
 ec.use([LineChart, GridComponent, TooltipComponent, CanvasRenderer]);
-const [db, india] = await Promise.all(
-  ["data", "soi"].map((f) => fetch("/" + f + ".json").then((r) => r.json())),
-);
+import { QueryClientProvider, useQuery } from "@tanstack/react-query";
+import {
+  client,
+  useApi,
+  useProducts,
+  normalized,
+  dates,
+  shortDate,
+  type Quote,
+  type Region,
+  type Mandi,
+  type Items,
+} from "./client";
 import { bbox } from "@turf/bbox";
 import { booleanPointInPolygon } from "@turf/boolean-point-in-polygon";
-const q = new URLSearchParams(location.search),
-  crops = Object.keys(db.data);
+const q = new URLSearchParams(location.search);
+type Feature = {
+  type: "Feature";
+  id: number;
+  properties: { name: string; parent: number };
+  geometry: any;
+};
+type Geo = { features: Feature[]; type: "FeatureCollection" };
+type Catalog = {
+  india: Geo;
+  districts: Geo;
+  crops: string[];
+  calendar: string[];
+  statesInDb: Set<string>;
+};
+function Startup() {
+  const status = useApi<{ first: string; last: string }>("data-status");
+  const crops = useApi<Items<{ crop: string }>>("crops");
+  const states = useApi<{ state_key: string }[]>("states");
+  const geo = useQuery({
+    queryKey: ["geometry"],
+    staleTime: Infinity,
+    queryFn: () =>
+      Promise.all(
+        ["soi", "dist"].map(async (k) => {
+          const res = await fetch("/" + k + ".json");
+          if (!res.ok) throw Error("Missing boundary data");
+          return res.json() as Promise<Geo>;
+        }),
+      ),
+  });
+  if (!status.data || !crops.data || !states.data || !geo.data) {
+    const failed = [status, crops, states, geo].some((x) => x.isError);
+    return (
+      <main className="start">
+        <h1>MandiLens</h1>
+        <p role="status">
+          {failed
+            ? "The price service or map data is unavailable."
+            : "Loading market reports…"}
+        </p>
+        {failed && (
+          <button className="gold" onClick={() => location.reload()}>
+            Retry
+          </button>
+        )}
+      </main>
+    );
+  }
+  const data = crops.data.items.map((x) => x.crop);
+  return (
+    <App
+      india={geo.data[0]}
+      districts={geo.data[1]}
+      crops={["Tomato", "Onion", "Wheat", "Rice"].filter((x) =>
+        data.includes(x),
+      )}
+      calendar={dates(status.data.first, status.data.last)}
+      statesInDb={new Set(states.data.map((x) => x.state_key))}
+    />
+  );
+}
 const colors = ["#d1e7c4", "#98c79f", "#56a184", "#23765f", "#084738"],
   grey = "#c6c9ca";
-const fmt = (v: number) =>
+const fmt = (v: number | null) =>
   v == null
     ? "—"
     : "₹" + v.toLocaleString("en-IN", { maximumFractionDigits: 2 });
-const name = (i: number) => (i ? db.names[i] : "India");
-const date = (i: number) => String(13 + i) + " Dec 2026";
-const shade = (v: number) =>
+const shade = (v: number | null) =>
   !v ? grey : colors[[1000, 1500, 2000, 2500].filter((n) => v >= n).length];
-const sorted = (a: number, b: number) => name(a).localeCompare(name(b));
-const states: number[] = india.features
-  .map((f: any) => f.id)
-  .filter((i: number) => !name(i).startsWith("Disputed"))
-  .sort(sorted);
-const getDistricts = () => fetch("/dist.json").then((r) => r.json());
-const cache: Record<string, any> = {};
-type Market = [number, number, string, string, number];
-function App() {
+function App({ india, districts, crops, calendar, statesInDb }: Catalog) {
+  const all = districts.features;
+  const features = new Map([...india.features, ...all].map((f) => [f.id, f]));
+  const name = (i: number) => features.get(i)?.properties.name || "India";
+  const key = (i: number) => normalized(name(i));
+  const sorted = (a: number, b: number) => name(a).localeCompare(name(b));
+  const states = india.features
+    .map((f) => f.id)
+    .filter((i) => !name(i).startsWith("Disputed"))
+    .sort(sorted);
+  const stateIds = new Map(states.map((i) => [key(i), i]));
+  const districtIds = new Map(
+    all.map((f) => [key(f.properties.parent) + "/" + key(f.id), f.id]),
+  );
+  const children = (s: number) =>
+    all
+      .filter((f) => f.properties.parent === s)
+      .map((f) => f.id)
+      .sort(sorted);
+  const scope = (i: number) =>
+    i > 40
+      ? { state: key(features.get(i)!.properties.parent), district: key(i) }
+      : { state: i ? key(i) : "", district: "" };
   const [crop, setCrop] = state(
-      crops.find((c) => c === q.get("crop")) || "Tomato",
+    crops.find((c) => c === q.get("crop")) || crops[0],
+  );
+  const [variety, setVariety] = state(q.get("variety") || "*"),
+    [grade, setGrade] = state(q.get("grade") || "*");
+  const [period, setPeriod] = state(
+    [14, 30, 90, 366].includes(Number(q.get("range")))
+      ? Number(q.get("range"))
+      : 14,
+  );
+  const [when, setWhen] = state(() => {
+    const d = (q.get("day") || "").split("/").reverse().join("-");
+    return calendar.includes(d) ? d : calendar.at(-1)!;
+  });
+  const endIndex = Math.min(
+    calendar.length,
+    Math.max(
+      period,
+      calendar.indexOf(when) + 1,
+      Math.min(
+        calendar.indexOf(when) + period,
+        Math.floor(Number(q.get("end")) || 0),
+      ),
     ),
-    [day, setDay] = state<number>(
-      db.days.includes(q.get("day")) ? db.days.indexOf(q.get("day")) : 13,
-    ),
-    [play, toggle] = state(false);
+  );
+  const [windowEnd, setWindowEnd] = state(
+    q.has("day") ? endIndex : calendar.length,
+  );
+  const days = calendar.slice(Math.max(0, windowEnd - period), windowEnd);
+  const day = days.indexOf(when);
+  const date = (i: number) => shortDate(days[i]);
+  const [play, toggle] = state(false);
   const [area, choose] = state(
-      states.includes(Number(q.get("region"))) ? Number(q.get("region")) : 0,
+    states.includes(Number(q.get("region"))) ? Number(q.get("region")) : 0,
+  );
+  const [dist, pick] = state(
+    children(area).includes(Number(q.get("district")))
+      ? Number(q.get("district"))
+      : 0,
+  );
+  const [mode, open] = state(q.has("compare") ? "compare" : "");
+  const [pair, setPair] = state(
+    ["left", "compare"].map((k) =>
+      features.has(Number(q.get(k))) ? Number(q.get(k)) : 0,
     ),
-    [dist, pick] = state(Number(q.get("district")) || 0),
-    [districts, setDistricts] = state<any>(null);
-  const [mode, open] = state(q.has("compare") ? "compare" : ""),
-    [pair, setPair] = state([
-      Number(q.get("left")) || 0,
-      Number(q.get("compare")) || 0,
-    ]),
-    [near, setNear] = state(area),
+  );
+  const [near, setNear] = state(area),
     [msg, say] = state("");
   const [ready, setReady] = state(false),
     [copied, copy] = state(false),
-    [markets, setMarkets] = state<Market[][]>([]),
-    [tab, show] = state(q.get("tab") === "markets" || !!dist);
+    [tab, show] = state(
+      q.get("tab") === "markets" || (!q.has("tab") && !!dist),
+    );
   const reduced = useReducedMotion(),
     map = useRef<Atlas | null>(null),
     chart = useRef<HTMLDivElement>(null),
     modal = useRef<HTMLDialogElement>(null),
     list = useRef<HTMLDivElement>(null);
-  const all = districts?.features || [],
-    children = (s: number): number[] =>
-      all
-        .filter((f: any) => f.properties.parent === s)
-        .map((f: any) => f.id)
-        .sort(sorted);
   const subs = children(area),
-    selected = subs.includes(dist) ? dist : area,
-    series = db.data[crop],
-    table = series[day],
-    price = (i: number) => table[i]?.[0],
-    count = (i: number) => table[i]?.[1] || 0;
+    selected = dist || area,
+    ids = area ? subs : states;
+  const filter = { crop, variety, grade },
+    daily = { ...filter, date: when },
+    loc = scope(selected);
+  const products = useProducts(crop);
+  const hasState = !area || statesInDb.has(key(area));
+  const directory = useApi<{ district_key: string }[]>(
+    "districts",
+    { state: loc.state },
+    !!area && hasState,
+  );
+  const available =
+    hasState &&
+    (!dist || !!directory.data?.some((d) => d.district_key === key(dist)));
+  const historyData = useApi<Items<Quote>>(
+    "history",
+    { ...filter, ...loc, start: days[0], end: days.at(-1)! },
+    available,
+  );
+  const mapData = useApi<Items<Region>>(
+    "map",
+    { ...daily, state: loc.state },
+    hasState,
+  );
+  const ranking = useApi<Items<Region>>(
+    "rankings",
+    { ...daily, state: loc.state, limit: 200 },
+    hasState && !tab && !dist,
+  );
+  const needMarkets = tab || !!dist;
+  const [offset, setOffset] = state(
+    Math.max(
+      0,
+      Math.min(200, Math.floor(Number(q.get("offset")) / 50) || 0) * 50,
+    ),
+  );
+  const pageKey = [crop, variety, grade, when, selected, tab].join("/");
+  const [lastKey, setKey] = state(pageKey);
+  if (lastKey !== pageKey) {
+    setKey(pageKey);
+    setOffset(0);
+  }
+  const marketData = useApi<Items<Mandi> & Quote>(
+    "mandis/latest",
+    { ...daily, ...loc, limit: 50, offset },
+    available && needMarkets,
+  );
+  const [a, b] = pair.map(scope);
+  const comparison = useApi<Items<Quote>>(
+    "compare",
+    {
+      ...daily,
+      left: a.state || "india",
+      right: b.state || "india",
+      left_district: a.district,
+      right_district: b.district,
+    },
+    mode === "compare" && pair[0] !== pair[1],
+  );
+  const regions = new Map(mapData.data?.items.map((r) => [r.region, r]));
+  const series = historyData.data?.items || [];
+  function quote(i: number): Quote | undefined {
+    return i === selected ? series[day] : regions.get(key(i));
+  }
+  const price = (i: number) => quote(i)?.median ?? null,
+    count = (i: number) => quote(i)?.market_count ?? 0;
+  function delta(v?: number | null) {
+    if (v == null) return "No prior comparison";
+    return (
+      (v > 0 ? "+" : "") +
+      v.toFixed(1) +
+      "% vs " +
+      shortDate(
+        new Date(Date.parse(when) - 86400000).toISOString().slice(0, 10),
+      )
+        .split(" ")
+        .slice(0, 2)
+        .join(" ")
+    );
+  }
   const change = (i: number) => {
-    const prev = series[day - 1]?.[i]?.[0];
-    if (!prev || !price(i)) return "No prior comparison";
-    const v = 100 * (price(i) / prev - 1);
-    return (v > 0 ? "+" : "") + v.toFixed(1) + "% vs " + (12 + day) + " Dec";
+    if (i !== selected) return delta(regions.get(key(i))?.change_pct);
+    const prev = series[day - 1]?.median,
+      cur = price(i);
+    return delta(
+      prev && cur ? (cur / prev - 1) * 100 : regions.get(key(i))?.change_pct,
+    );
   };
-  const ids = area ? subs : states;
-  const ranks = ids.filter((i) => price(i)).sort((a, b) => price(b) - price(a));
-  const rows = (markets[day] || [])
-    .filter(
-      ([s, d]) =>
-        !area || (s === area && (selected === area || d === selected)),
+  const ranks = (
+    ranking.data?.items ||
+    mapData.data?.items.filter((r) => r.market_count) ||
+    []
+  )
+    .map((r) =>
+      area
+        ? districtIds.get(loc.state + "/" + r.region)
+        : stateIds.get(r.region),
     )
-    .sort((a, b) => b[4] - a[4]);
+    .filter((i): i is number => !!i);
+  const unmapped =
+    mapData.data?.items
+      .filter((r) => area && !districtIds.has(loc.state + "/" + r.region))
+      .reduce((sum, r) => sum + r.market_count, 0) || 0;
+  const rows = marketData.data?.items || [];
+  useEffect(() => {
+    if (marketData.data && offset && offset >= marketData.data.market_count)
+      setOffset(0);
+  }, [marketData.data, offset]);
+  const requests = [
+    historyData,
+    mapData,
+    ranking,
+    marketData,
+    products,
+    directory,
+  ].filter((r) => r.isEnabled);
+  const failed = requests.find((r) => r.isError),
+    loading = requests.some((r) => r.isLoading);
+  const pool =
+    [
+      variety === "*" ? "All varieties" : variety,
+      grade === "*" ? "all grades" : grade,
+    ].join(" · ") + (variety === "*" || grade === "*" ? " pooled" : "");
+  const varieties = [...new Set(products.data?.map((x) => x.variety))];
+  const grades = [
+    ...new Set(
+      products.data
+        ?.filter((x) => variety === "*" || x.variety === variety)
+        .map((x) => x.grade),
+    ),
+  ];
+  function reset() {
+    setVariety("*");
+    setGrade("*");
+    toggle(false);
+  }
   function go(s: number, d = 0) {
     choose(s);
     pick(d);
@@ -112,39 +336,40 @@ function App() {
     say("");
     document.getElementById("tip")!.hidden = true;
   }
-  const latest = useRef({ go, area, price, change, count, day });
-  latest.current = { go, area, price, change, count, day };
-  useEffect(() => {
-    getDistricts().then(setDistricts);
-  }, []);
-  useEffect(() => {
-    let live = true;
-    setMarkets(cache[crop] || []);
-    if (!cache[crop])
-      fetch("/" + crop + ".json")
-        .then((r) => r.json())
-        .then((v) => {
-          cache[crop] = v;
-          if (live) setMarkets(v);
-        });
-    return () => {
-      live = false;
-    };
-  }, [crop]);
+  const latest = useRef({ go, area, price, change, count, day, date, quote });
+  latest.current = { go, area, price, change, count, day, date, quote };
   useEffect(() => {
     const url = new URLSearchParams({
       crop,
-      day: db.days[day],
+      day: when,
+      range: String(period),
+      end: String(windowEnd),
+      variety,
+      grade,
       region: String(area),
       district: String(dist),
       tab: tab ? "markets" : "rank",
     });
+    if (needMarkets && offset) url.set("offset", String(offset));
     if (mode === "compare") {
       url.set("left", String(pair[0]));
       url.set("compare", String(pair[1]));
     }
     history.replaceState(null, "", "?" + url);
-  }, [area, dist, crop, day, tab, mode, pair]);
+  }, [
+    area,
+    dist,
+    crop,
+    when,
+    tab,
+    mode,
+    pair,
+    period,
+    windowEnd,
+    offset,
+    variety,
+    grade,
+  ]);
   useEffect(() => {
     if (mode) {
       toggle(false);
@@ -152,14 +377,14 @@ function App() {
     } else modal.current?.close();
   }, [mode]);
   useEffect(() => {
-    if (play) {
-      let id = setInterval(() => setDay((i) => (i + 1) % 14), 1250);
+    if (play && !loading && !failed) {
+      let id = setInterval(() => setWhen(days[(day + 1) % days.length]), 1250);
       return () => clearInterval(id);
     }
-  }, [play]);
+  }, [play, day, loading, failed, period]);
   useEffect(() => {
     list.current?.scrollTo(0, 0);
-  }, [selected, crop, tab]);
+  }, [pageKey, offset]);
   useEffect(() => {
     const m = (map.current = new Atlas({
       container: "map",
@@ -237,7 +462,8 @@ function App() {
           name(i),
           a.price(i) ? fmt(a.price(i)) + " / quintal" : "No report",
           a.change(i),
-          a.count(i) + " mandis · " + date(a.day),
+          a.count(i) + " mandis · " + a.date(a.day),
+          a.quote(i)?.coverage || "none",
         ].join("\n");
         tip.style.left =
           Math.max(
@@ -299,7 +525,16 @@ function App() {
         { color: shade(price(i)), active: selected === i, hover: false },
       ),
     );
-  }, [ready, area, selected, crop, day, districts]);
+  }, [
+    ready,
+    area,
+    selected,
+    crop,
+    day,
+    districts,
+    mapData.data,
+    historyData.data,
+  ]);
   useEffect(() => {
     const el = chart.current!,
       c = ec.init(el),
@@ -309,11 +544,11 @@ function App() {
       grid: { left: 6, right: 6, top: 10, bottom: 8 },
       tooltip: {
         trigger: "axis",
-        valueFormatter: (v: number) => fmt(v) + " / quintal",
+        valueFormatter: (v: number | null) => fmt(v) + " / quintal",
       },
       xAxis: {
         type: "category",
-        data: db.days,
+        data: days.map(shortDate),
         show: false,
         boundaryGap: false,
       },
@@ -322,7 +557,7 @@ function App() {
         {
           type: "line",
           data: series.map((d: any, j: number) => ({
-            value: d[selected]?.[0] ?? null,
+            value: d.median ?? null,
             symbolSize: j === day ? 10 : 0,
           })),
           symbol: "circle",
@@ -343,7 +578,7 @@ function App() {
       ro.disconnect();
       c.dispose();
     };
-  }, [crop, day, selected]);
+  }, [crop, day, selected, historyData.data]);
   function locate() {
     const fail = () =>
       say("Location unavailable or ambiguous. Choose a district below.");
@@ -404,7 +639,10 @@ function App() {
             <button
               key={c}
               aria-pressed={crop === c}
-              onClick={() => setCrop(c)}
+              onClick={() => {
+                reset();
+                setCrop(c);
+              }}
             >
               {c}
             </button>
@@ -523,17 +761,33 @@ function App() {
             >
               {play ? <Pause /> : <Play fill="currentColor" />}
             </button>
-            <em>{date(day)}</em>
+            <input
+              type="date"
+              aria-label="Jump to date"
+              min={calendar[0]}
+              max={calendar.at(-1)}
+              value={when}
+              onChange={(e) => {
+                const i = calendar.indexOf(e.target.value);
+                if (i >= 0) {
+                  toggle(false);
+                  setWhen(calendar[i]);
+                  setWindowEnd(
+                    Math.min(calendar.length, Math.max(i + 1, period)),
+                  );
+                }
+              }}
+            />
             <input
               aria-label="Reporting date"
               aria-valuetext={date(day)}
               type="range"
               min="0"
-              max="13"
+              max={days.length - 1}
               value={day}
               onChange={(e) => {
                 toggle(false);
-                setDay(+e.target.value);
+                setWhen(days[+e.target.value]);
               }}
             />
           </div>
@@ -541,27 +795,89 @@ function App() {
         <aside>
           <article>
             <small>{name(selected)} · Median price</small>
+            <select
+              className="period"
+              aria-label="History range"
+              value={period}
+              onChange={(e) => {
+                toggle(false);
+                const n = +e.target.value;
+                setPeriod(n);
+                setWindowEnd(
+                  Math.min(
+                    calendar.length,
+                    Math.max(n, calendar.indexOf(when) + 1),
+                  ),
+                );
+              }}
+            >
+              {[14, 30, 90, 366].map((n) => (
+                <option key={n} value={n}>
+                  {n === 366 ? "1 year" : n + " days"}
+                </option>
+              ))}
+            </select>
             <h2>{crop}</h2>
             <div className="price">
               {fmt(price(selected))} <span>/ quintal</span>
             </div>
             <p>
-              <b>{change(selected)}</b> · {count(selected)} mandis
+              <b>{change(selected)}</b> · {count(selected)} mandis ·{" "}
+              {quote(selected)?.coverage || "none"}
             </p>
-            <p>All varieties & grades pooled</p>
+            <div className="product">
+              <select
+                aria-label="Variety"
+                value={variety}
+                onChange={(e) => {
+                  reset();
+                  setVariety(e.target.value);
+                }}
+              >
+                <option value="*">All varieties</option>
+                {varieties.map((v) => (
+                  <option key={v}>{v}</option>
+                ))}
+              </select>
+              <select
+                aria-label="Grade"
+                value={grade}
+                onChange={(e) => {
+                  toggle(false);
+                  setGrade(e.target.value);
+                }}
+              >
+                <option value="*">All grades</option>
+                {grades.map((g) => (
+                  <option key={g}>{g}</option>
+                ))}
+              </select>
+              {(variety === "*" || grade === "*") && <small>Pooled</small>}
+            </div>
+            {failed && (
+              <p role="alert">
+                {failed.error?.message}{" "}
+                <button
+                  onClick={() => {
+                    reset();
+                    client.invalidateQueries();
+                  }}
+                >
+                  Reset & retry
+                </button>
+              </p>
+            )}
             <div
               ref={chart}
               className="trend"
               role="img"
               aria-label={series
-                .map(
-                  (t: any, i: number) => date(i) + " " + fmt(t[selected]?.[0]),
-                )
+                .map((t: any, i: number) => date(i) + " " + fmt(t.median))
                 .join(", ")}
             />
             <small className="flex justify-between">
-              <span>13 DEC</span>
-              <span>26 DEC 2026</span>
+              <span>{date(0)}</span>
+              <span>{date(days.length - 1)}</span>
             </small>
           </article>
           <div className="switch">
@@ -571,7 +887,7 @@ function App() {
                 : area
                   ? "Districts"
                   : "States & UTs"}{" "}
-              · {selected > 40 ? rows.length : ranks.length}
+              · {selected > 40 ? count(selected) : ranks.length}
             </button>
             <button aria-pressed={tab} onClick={() => show(true)}>
               Mandis · {count(selected)}
@@ -588,23 +904,37 @@ function App() {
               </span>
               ₹ / quintal
             </small>
-            {tab || selected > 40
-              ? [...rows]
-                  .sort((a, b) =>
-                    tab ? a[3].localeCompare(b[3]) : b[4] - a[4],
-                  )
-                  .map(([s, d, label, m, v], j) => (
-                    <div className="row" key={j}>
-                      <span>
-                        {m}
+            {needMarkets
+              ? rows.map((r) => (
+                  <div className="row" key={r.market_id}>
+                    <details>
+                      <summary>
+                        {r.name}
                         <p>
-                          {label} · {name(s)}
-                          {!d ? " · Unmapped" : ""}
+                          {features.get(
+                            districtIds.get(
+                              r.state_key + "/" + r.district_key,
+                            ) ?? -1,
+                          )?.properties.name ||
+                            r.district_key + " · Unmapped"}{" "}
+                          · {name(stateIds.get(r.state_key) ?? 0)}
                         </p>
-                      </span>
-                      <strong>{fmt(v)}</strong>
-                    </div>
-                  ))
+                      </summary>
+                      {r.reports.map((v, i) => (
+                        <p key={i}>
+                          {v.variety} · {v.grade}
+                          <br />
+                          Modal {fmt(v.modal)} · Min {fmt(v.low)} · Max{" "}
+                          {fmt(v.high)}
+                          {v.quality === "modal_only"
+                            ? " · Disputed range"
+                            : ""}
+                        </p>
+                      ))}
+                    </details>
+                    <strong>{fmt(r.median)}</strong>
+                  </div>
+                ))
               : ranks.map((i, j) => (
                   <button key={i} onClick={() => (area ? go(area, i) : go(i))}>
                     <em>{String(j + 1).padStart(2, "0")}</em>
@@ -614,12 +944,36 @@ function App() {
                     <ArrowUpRight />
                   </button>
                 ))}
-            {!count(selected) && <p>No reports for this selection.</p>}
-            {!!area && !tab && selected === area && rows.some((r) => !r[1]) && (
-              <p>
-                {rows.filter((r) => !r[1]).length} mandis lack a district match.
-                See Mandis.
-              </p>
+            {loading ? (
+              <p role="status">Loading reports…</p>
+            ) : (
+              !failed &&
+              !count(selected) && <p>No reports for this selection.</p>
+            )}
+            {needMarkets &&
+              marketData.data &&
+              marketData.data.market_count > 50 && (
+                <div className="pages">
+                  <button
+                    disabled={!offset}
+                    onClick={() => setOffset(offset - 50)}
+                  >
+                    Previous
+                  </button>
+                  {offset + 1}–{offset + rows.length} of{" "}
+                  {marketData.data.market_count}
+                  <button
+                    disabled={
+                      offset + rows.length >= marketData.data.market_count
+                    }
+                    onClick={() => setOffset(offset + 50)}
+                  >
+                    Next
+                  </button>
+                </div>
+              )}
+            {!!area && !tab && !dist && unmapped > 0 && (
+              <p>{unmapped} mandis lack a district match. See Mandis.</p>
             )}
           </div>
         </aside>
@@ -659,20 +1013,31 @@ function App() {
                       </optgroup>
                     ))}
                   </select>
-                  <h3>{fmt(price(i))}</h3>
-                  <p>{count(i)} mandis</p>
-                  <p>{change(i)}</p>
+                  <h3>{fmt(comparison.data?.items[j]?.median ?? null)}</h3>
+                  <p>
+                    {comparison.data?.items[j]?.market_count ?? 0} mandis ·{" "}
+                    {comparison.data?.items[j]?.coverage || "none"}
+                  </p>
+                  <p>{delta(comparison.data?.items[j]?.change_pct)}</p>
                 </div>
               ))}
             </div>
             <p>
-              All varieties & grades pooled ·{" "}
+              {pool} ·{" "}
               {pair[0] === pair[1]
                 ? "Choose two different regions"
-                : pair.every(price)
-                  ? fmt(Math.abs(price(pair[0]) - price(pair[1]))) +
-                    " absolute difference"
-                  : "Insufficient reports"}
+                : comparison.isLoading
+                  ? "Loading…"
+                  : comparison.isError
+                    ? "Region unavailable"
+                    : comparison.data?.items.every((r) => r.median != null)
+                      ? fmt(
+                          Math.abs(
+                            comparison.data.items[0].median! -
+                              comparison.data.items[1].median!,
+                          ),
+                        ) + " absolute difference"
+                      : "Insufficient reports"}
             </p>
             <button className="gold" onClick={share}>
               {copied ? "Copied" : "Copy comparison link"}
@@ -723,4 +1088,8 @@ function App() {
     </main>
   );
 }
-createRoot(document.querySelector("#root")!).render(<App />);
+createRoot(document.querySelector("#root")!).render(
+  <QueryClientProvider client={client}>
+    <Startup />
+  </QueryClientProvider>,
+);
