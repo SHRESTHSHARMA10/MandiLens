@@ -177,7 +177,7 @@ def params(f, loc, start, end):
 def series(db, f, loc, start, end):
     from datetime import timedelta
 
-    if (end-start).days>90:
+    if (end - start).days > 90:
         db.execute("SET LOCAL work_mem='32MB'")
     records = {
         r.pop("day"): r
@@ -275,15 +275,30 @@ def compare(
     f=Depends(filters),
     db=Depends(session),
 ):
-    sides = [region(db, left, left_district), region(db, right, right_district)]
+    def side(state, district):
+        if state.casefold() == "india":
+            require(not district, "District requires a state")
+            return ("", "")
+        return region(db, state, district)
+
+    sides = [side(left, left_district), side(right, right_district)]
     require(sides[0] != sides[1], "Select different regions")
+    from datetime import timedelta
+
+    def compared(s, d):
+        previous, current = series(db, f, (s, d), day - timedelta(days=1), day)
+        a, b = previous["median"], current["median"]
+        return dict(
+            state=s,
+            district=d,
+            change_pct=(b / a - 1) * 100 if a and b else None,
+            **current,
+        )
+
     return dict(
         **meta(f),
         date=day,
-        items=[
-            dict(state=s, district=d, **series(db, f, (s, d), day, day)[0])
-            for s, d in sides
-        ],
+        items=[compared(s, d) for s, d in sides],
     )
 
 

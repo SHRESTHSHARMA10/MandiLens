@@ -105,3 +105,19 @@ def test_map_rank_and_comparison():
     assert get("map", **args, state="Kerala")["level"] == "district_key"
     comp = get("compare", **args, left=r[0]["region"], right=r[1]["region"])
     assert [x["median"] for x in comp["items"]] == [x["median"] for x in r]
+
+
+def test_national_comparison_matches_history():
+    comparison = get(
+        "compare", crop="Tomato", date="2026-12-26", left="india", right="Kerala"
+    )
+    national, state = comparison["items"]
+    assert national["median"] == 1800 and national["market_count"] == 418
+    assert national["change_pct"] == 0
+    assert state["median"] == 3450
+    assert (
+        client.get(
+            "/api/v1/compare?crop=Rice&left=india&left_district=Delhi&right=kerala"
+        ).status_code
+        == 422
+    )
