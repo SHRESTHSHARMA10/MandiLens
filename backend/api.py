@@ -1,3 +1,4 @@
+from .analytics import router
 from fastapi import FastAPI
 from .db import connect
 
@@ -16,3 +17,6 @@ def ready():
             "select postgis_version(),version_num from alembic_version"
         ).fetchone()
     return {"postgis": version, "migration": revision}
+
+
+app.include_router(router)
