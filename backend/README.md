@@ -46,3 +46,29 @@ This replaces the conflict and identity policy above. Keep the raw source archiv
 price is the source-identity ledger. original_name retains original market spellings. Canonical reporting uses canonical_price, a materialized view recomputed in the import transaction. Automatic approval requires a matching normalized state and district, punctuation/spacing/case or reordered standalone APMC only, and comparable price evidence on every shared day. APMC insertion/deletion is held for review. Compare exact (min,modal,max) per common crop, variety and grade. A missing product is not a disagreement if another comparable product exists that day. Fuzzy similarity only populates alias_review. Keep RM, numbered branches and Uzhavar Sandhai. No implied transitive approvals.
 
 For a reviewed reversal, in one transaction take the import lock with SELECT pg_advisory_xact_lock(87321), set market_alias.active=false on the chosen alias_id and REFRESH MATERIALIZED VIEW canonical_price before commit. Inactive links stay disabled on import. No original identity is deleted. alias_review describes the automatic screen and market_alias.active controls actual use. Restore a database backup for a full rollback including recovered partial prices.
+
+## Milestone 2
+
+Run the Uvicorn command above, then use /docs. All data routes are read-only GETs under /api/v1. Examples below use the captured period.
+
+| Path | Parameters |
+|---|---|
+| /crops, /states, /data-status | none |
+| /varieties | crop, limit, offset |
+| /districts | state |
+| /map, /rankings | crop, optional date and state. A state selects district results. Rankings accept limit and offset. |
+| /history | crop, start, end, optional state and district |
+| /mandis/latest | crop, optional date, state, district, limit, offset |
+| /compare | crop, left and right state keys, optional left_district, right_district and date |
+
+Date format YYYY-MM-DD. History is inclusive up to 366 available days. Other analytics default to the latest dataset date without carrying forward stale quotes. Use exact returned state and district keys. Metadata describes the reporting directory, not every boundary. Missing polygons need a left join on the UI side. Prices are INR per quintal. No live requests to data.gov.in.
+
+Every price endpoint takes optional variety and grade. Omitted or * means explicit pooling in the response. Filter before taking the median for each market, then compute the regional median of those market medians. The latest list includes individual product reports with nullable ranges. partial_markets counts markets contributing at least one partial range. Counts 0 / 1–2 / 3–4 / 5+ correspond to none / limited / moderate / normal. Change uses the previous calendar day and is null without both dates. Pagination defaults to 50, maximum 200, offset 0–10000.
+
+Run these local checks from the project root with the database running.
+
+- .venv/bin/python -m pytest -q backend
+- .venv/bin/python -m backend.checks.compare_ui (needs local public files, December 13–26, 2026)
+- .venv/bin/python -m backend.checks.benchmark (FastAPI TestClient and PostgreSQL, four requests, first discarded)
+
+The comparison checks national history through the HTTP handler and batches state and district comparisons using the same SQL aggregation. Missing in both datasets is ignored. var/ is local-only. The backend does not require UI files to serve requests.
