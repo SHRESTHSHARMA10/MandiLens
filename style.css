@@ -688,3 +688,16 @@ header nav button[aria-pressed="true"]:hover:not(:disabled) {
   }
 }
 .updated {display:block; font-size: 11px; color: var(--hint); margin-bottom: 4px;}
+
+.waking {
+  position: absolute;
+  inset: 46px 0 83px;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  padding: 20px;
+  background: var(--field);
+  color: #14503d;
+  font: 500 22px "Fraunces Variable", Georgia, serif;
+  z-index: 2;
+}

@@ -122,3 +122,16 @@ def test_national_comparison_matches_history():
         ).status_code
         == 422
     )
+
+
+def test_burst_limit():
+    from .api import buckets
+    from time import monotonic
+
+    buckets["testclient"] = (0, monotonic())
+    try:
+        result = client.get("/api/v1/crops")
+        assert result.status_code == 429 and result.headers["retry-after"] == "1"
+        assert client.get("/health/live").status_code == 200
+    finally:
+        buckets.clear()

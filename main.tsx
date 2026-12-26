@@ -103,7 +103,7 @@ function Startup() {
         <p role="status">
           {failed
             ? "The price service or map data is unavailable."
-            : "Loading market reports…"}
+            : "Waking the server… Reading the latest mandi reports."}
         </p>
         {failed && (
           <button className="gold" onClick={() => location.reload()}>
@@ -344,6 +344,26 @@ function App({
   ].filter((r) => r.isEnabled);
   const failed = requests.find((r) => r.isError),
     loading = requests.some((r) => r.isLoading);
+  const [painted, setPainted] = state(false);
+  const [waking, setWaking] = state(false);
+  useEffect(() => {
+    if (!loading) {
+      setWaking(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setWaking(true), 1200);
+    return () => window.clearTimeout(timer);
+  }, [loading]);
+  useEffect(() => {
+    const m = map.current;
+    if (!m || !ready || loading || failed || painted) return;
+    const visible = () => setPainted(true);
+    m.once("idle", visible);
+    m.triggerRepaint();
+    return () => {
+      m.off("idle", visible);
+    };
+  }, [ready, loading, failed, painted]);
   const pool =
     [
       variety === "*" ? "All varieties" : variety,
@@ -551,7 +571,7 @@ function App({
     return () => obs.disconnect();
   }, [ready, area, selected]);
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || mapData.isLoading) return;
     document.getElementById("tip")!.hidden = true;
     ids.forEach((i) =>
       map.current!.setFeatureState(
@@ -700,6 +720,15 @@ function App({
             )}
           </div>
           <div id="map" />
+          {(!painted || waking) && (
+            <div className="waking" role="status">
+              {failed
+                ? "Price service unavailable. Retry in the reports panel."
+                : loading
+                  ? "Waking the server…"
+                  : "Drawing the atlas…"}
+            </div>
+          )}
           <div id="tip" hidden />
           <div className="heading">
             <small>WHOLESALE PRICES</small>
