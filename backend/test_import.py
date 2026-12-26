@@ -1,0 +1,73 @@
+import pytest
+import gzip, json
+from .adapters import ARCHIVE, Current, Variety
+from .importer import resolve, validate, ALIASES, run_import
+from .db import connect
+
+
+def test_saved_snapshots():
+    manifest = []
+    cases = Current().days(manifest)
+    assert len(manifest) >= 3
+    assert sum(m[2] for m in manifest) == sum(map(len, cases.values()))
+    assert any(resolve(r)[2] for r in cases.values())
+
+
+def test_exact_row_repeat():
+    day, rows = next(Variety().days("Rice"))
+    row = rows[0]
+    chosen, bad, duplicates = resolve([row, row])
+    assert len(chosen) == 1 and not bad and duplicates == 1
+
+
+def test_reviewed_aliases():
+    assert ALIASES["kerala", "palakad"] == "palakkad"
+    assert ("assam", "kamrup") not in ALIASES
+
+
+def test_conflict_and_validation():
+    with connect() as db:
+        records = db.execute(
+            """select file_name,record from quarantine where run_id=
+          (select max(id) from ingestion_run where status='complete')
+          and reason='ambiguous same-response prices'"""
+        ).fetchall()
+        invalid = db.execute(
+            """select record from quarantine where reason like 'invalid%' limit 1"""
+        ).fetchone()[0]
+    with pytest.raises(ValueError):
+        validate(invalid)
+    keep, rejects, _ = resolve(records)
+    assert not keep and rejects
+
+
+def test_repeat_full_import():
+    with connect() as db:
+        initial = db.execute("select count(*) from price").fetchone()[0]
+        assert initial > 0
+        stats = run_import()
+        assert stats["writes"] == 0 and stats["unique"] == initial
+        assert db.execute("select count(*) from price").fetchone()[0] == initial
+        assert (
+            db.execute(
+                """select count(*) from (
+            select day,market_id,product_id,unit from price group by 1,2,3,4 having count(*)>1
+        ) t"""
+            ).fetchone()[0]
+            == 0
+        )
+        audit = db.execute(
+            """with counts as (
+          select crop,day,count(*) as n from price join product on product_id=id group by crop,day
+        )
+        select crop,day,received,rejected,duplicates,coalesce(c.n,0)
+        from daily_check d left join counts c using(crop,day)
+        where run_id=(select max(id) from ingestion_run where status='complete')"""
+        ).fetchall()
+        snapshots = Current().days([])
+        assert len(audit) >= 1460
+        for crop, day, received, rejected, duplicates, accepted in audit:
+            assert (
+                received + len(snapshots.get((crop, day), []))
+                == accepted + rejected + duplicates
+            )

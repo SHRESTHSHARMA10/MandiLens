@@ -1,0 +1,18 @@
+services:
+  db:
+    image: postgis/postgis:17-3.5
+    platform: linux/amd64
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_USER: mandi
+      POSTGRES_DB: mandilens
+    ports: ["127.0.0.1:55432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U mandi -d mandilens"]
+      interval: 3s
+      timeout: 4s
+      retries: 30
+volumes:
+  pgdata:

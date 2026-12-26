@@ -1,0 +1,40 @@
+# Milestone 1
+
+Run from the project root. PostgreSQL 17 + PostGIS 3.5 binds only to loopback on port 55432. Its Docker volume survives server restarts. The pinned image uses amd64 emulation on Apple Silicon. The local development role is privileged for migrations.
+
+For a fresh setup, create a private .env once. Never replace an existing database password.
+
+```sh
+test -e .env || (umask 077; echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" > .env)
+docker compose up -d --wait db
+python3 -m venv .venv
+.venv/bin/pip install -r backend/requirements.txt
+.venv/bin/alembic upgrade head
+.venv/bin/python -m backend.importer
+.venv/bin/python -m pytest -q backend
+.venv/bin/uvicorn backend.api:app --host 127.0.0.1 --port 8192
+```
+
+Only /health/live and /health/ready are application endpoints. No UI integration.
+
+## Audit and scope
+
+The offline adapters use archived JSON responses from the [variety-wise](https://www.data.gov.in/resource/variety-wise-daily-market-prices-data-commodity) and [current](https://www.data.gov.in/resource/current-daily-price-various-commodities-various-markets-mandi) DMI resources. No API token is needed. Inputs under ~/mandilens-archive are read only. History uses research/{crop}{offset}.gz and fix-prefixed exact-date files plus research/docs/days.csv, 26 December 2025 through 25 December 2026 inclusive. Current reads all snapshots/*.json.gz in capture timestamp order, restricting both feeds to the same four crops. Original raw files stay outside Git.
+
+Each page-end date is discarded across pages and replaced with its exact-date response, checked against the returned total. Each resulting crop-day is checked against the archived daily ledger, including checks for missing dates. The ledger was itself generated from the archive, so this does not independently establish government completeness. A bad page, malformed reporting date or incomplete capture aborts publication. Individual bad prices and missing market geography are quarantined.
+
+Market identity uses state, reviewed district key and case/space-normalized market name. Unmatched district names stay as normalized keys without assigned geometry. Products retain variety and grade, using an empty string for unreported fields. No prices are rounded or converted. Source and filename track provenance but are excluded from the daily price primary key. A second feed cannot create a second price for the same key. The feeds in this run cover disjoint dates. Authority order for future overlap is variety-wise then newest valid snapshot. Conflicting values within the winning response exclude that key entirely. No averaging. A changed market spelling can still split an identity.
+
+An advisory lock serializes imports. PostgreSQL COPY stages facts before the transactional merge. The audit repeats on each run, even when zero facts change. Filter quarantine and daily_check by a single completed run. The local first pass was superseded before the conservative conflict policy was applied. The integration tests run a full import and append an audit run. They expect this reviewed dataset and an already loaded database.
+
+```sql
+SELECT * FROM ingestion_run ORDER BY id DESC;
+SELECT reason,count(*) FROM quarantine
+WHERE run_id=(SELECT max(id) FROM ingestion_run WHERE status='complete')
+GROUP BY reason;
+SELECT crop,day,expected,received,rejected,duplicates FROM daily_check
+WHERE run_id=(SELECT max(id) FROM ingestion_run WHERE status='complete')
+ORDER BY day,crop;
+```
+
+Expected and received refer to historical input. Snapshot totals and scoped rows are in capture. Rejections and duplicates include both feeds. The test reconciles accepted + rejected + duplicate counts with both inputs by day and crop.
