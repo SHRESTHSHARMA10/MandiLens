@@ -43,6 +43,8 @@ def test_conflict_and_validation():
 
 def test_repeat_full_import():
     with connect() as db:
+        db.autocommit = True
+        run_import(only_new=True)
         before = db.execute("select count(*) from canonical_price").fetchone()[0]
         initial = db.execute("select count(*) from price").fetchone()[0]
         assert initial > 0
@@ -98,3 +100,29 @@ def test_recovered_and_aliases():
             db.execute("select count(*) from canonical_price").fetchone()[0]
             < db.execute("select count(*) from price").fetchone()[0]
         )
+
+
+def test_snapshot_replay_is_noop():
+    assert run_import(only_new=True) == {"pending": 0}
+
+
+def test_late_capture_discovery(tmp_path, monkeypatch):
+    from . import importer
+
+    with connect() as db:
+        names = [r[0] for r in db.execute(
+            "select distinct file_name from capture order by file_name"
+        )]
+        monkeypatch.setattr(importer, "ARCHIVE", tmp_path)
+        snapshots = tmp_path / "snapshots"
+        snapshots.mkdir()
+        for name in names:
+            (snapshots / name).touch()
+        with pytest.raises(ValueError, match="Missing archived"):
+            (snapshots / names[-1]).unlink()
+            importer.pending(db)
+        (snapshots / names[-1]).touch()
+        # Test filenames only. No synthetic prices enter the importer.
+        for name in ("a.json.gz", "0.json.gz"):
+            (snapshots / name).touch()
+        assert importer.pending(db) == ["0.json.gz", "a.json.gz"]

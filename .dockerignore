@@ -1,0 +1,11 @@
+**
+!aliases.txt
+!backend/
+backend/**
+!backend/__init__.py
+!backend/adapters.py
+!backend/db.py
+!backend/identity.py
+!backend/importer.py
+!backend/schedule.py
+!backend/requirements.txt

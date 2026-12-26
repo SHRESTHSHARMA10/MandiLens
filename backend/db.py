@@ -18,8 +18,8 @@ def url():
         "postgresql+psycopg",
         username="mandi",
         password=password,
-        host="127.0.0.1",
-        port=55432,
+        host=os.getenv("PGHOST", "127.0.0.1"),
+        port=int(os.getenv("PGPORT", "55432")),
         database="mandilens",
     )
 

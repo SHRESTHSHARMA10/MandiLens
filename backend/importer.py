@@ -5,6 +5,7 @@ from functools import lru_cache
 import re, unicodedata
 from psycopg.types.json import Jsonb
 from .adapters import (
+    ARCHIVE,
     Variety,
     Current,
     CROPS,
@@ -218,21 +219,35 @@ def load(conn, run):
     stats["writes"] = cur.rowcount
     changed = review.publish(conn)
     if changed or stats["writes"]:
-        cur.execute("refresh materialized view canonical_price")
+        cur.execute("refresh materialized view concurrently canonical_price")
     stats["canonical"] = cur.execute("select count(*) from canonical_price").fetchone()[
         0
     ]
     return dict(stats)
 
 
-def run_import():
+def pending(conn):
+    # Immutable capture names, including any backfilled out of timestamp order.
+    saved = {p.name for p in (ARCHIVE / "snapshots").glob("*.json.gz")}
+    imported = {r[0] for r in conn.execute(
+        """select distinct file_name from capture c join ingestion_run i
+           on i.id=c.run_id where i.status='complete'"""
+    )}
+    require(saved and imported <= saved, "Missing archived snapshots")
+    return sorted(saved - imported)
+
+
+def run_import(only_new=False):
     with connect() as conn:
+        # Serialize discovery and publication, including manual imports.
+        conn.execute("select pg_advisory_lock(87321)")
+        if only_new and not pending(conn):
+            return {"pending": 0}
         run = conn.execute(
             "insert into ingestion_run(status) values ('running') returning id"
         ).fetchone()[0]
         conn.commit()
         try:
-            conn.execute("select pg_advisory_xact_lock(87321)")
             stats = load(conn, run)
             conn.execute(
                 "update ingestion_run set status='complete',finished=clock_timestamp(),details=%s where id=%s",
@@ -250,4 +265,10 @@ def run_import():
 
 
 if __name__ == "__main__":
-    print(run_import())
+    import argparse
+    from datetime import datetime
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--only-new", action="store_true")
+    args = parser.parse_args()
+    print(datetime.now().astimezone().isoformat(), run_import(args.only_new))

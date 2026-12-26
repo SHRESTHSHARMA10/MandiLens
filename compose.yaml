@@ -1,5 +1,6 @@
 services:
   db:
+    restart: unless-stopped
     image: postgis/postgis:17-3.5
     platform: linux/amd64
     environment:
@@ -14,5 +15,31 @@ services:
       interval: 3s
       timeout: 4s
       retries: 30
-volumes:
-  pgdata:
+  sync:
+    build:
+      context: .
+      dockerfile: backend/sync.Dockerfile
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - type: bind
+        source: ${HOME}/mandilens-archive/research
+        target: /app/mandilens-archive/research
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HOME}/mandilens-archive/snapshots
+        target: /app/mandilens-archive/snapshots
+        read_only: true
+        bind:
+          create_host_path: false
+    read_only: true
+    cap_drop: [ALL]
+    restart: unless-stopped
+volumes: { pgdata: {} }

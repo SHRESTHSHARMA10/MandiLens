@@ -1,6 +1,6 @@
 #!/bin/bash
 set -eu
-docker compose up -d --wait db
+docker compose up -d --wait --build db sync
 api=
 ui=
 cleanup() {
